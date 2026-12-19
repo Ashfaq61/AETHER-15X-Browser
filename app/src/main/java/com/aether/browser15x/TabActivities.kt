@@ -92,7 +92,7 @@ abstract class BaseTabActivity : Activity() {
     var country = ""
     for (candidate in pool.take(70)) {
      try {
-      val conn = URL("http://ip-api.com/json/" + candidate.first + "?fields=status,country,countryCode").openConnection() as HttpURLConnection
+      val conn = URL("https://ipwho.is/" + candidate.first + "?fields=success,country,country_code").openConnection() as HttpURLConnection
       conn.connectTimeout = 2500
       conn.readTimeout = 2500
       val body = conn.inputStream.bufferedReader().use { it.readText() }
