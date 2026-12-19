@@ -8,6 +8,7 @@ import android.view.ViewGroup
 import android.webkit.*
 import android.widget.*
 import android.widget.FrameLayout
+import androidx.core.content.ContextCompat
 import androidx.webkit.ProxyConfig
 import androidx.webkit.ProxyController
 import androidx.webkit.WebViewFeature
@@ -39,7 +40,7 @@ abstract class BaseTabActivity : Activity() {
         super.onCreate(savedInstanceState)
         tabNo = intent.getIntExtra("tab_no", 1)
         WebView.setDataDirectorySuffix("aether_tab_" + tabNo)
-        registerReceiver(refreshReceiver, IntentFilter("com.aether.browser15x.REFRESH_ALL"), RECEIVER_NOT_EXPORTED)
+        ContextCompat.registerReceiver(this, refreshReceiver, IntentFilter("com.aether.browser15x.REFRESH_ALL"), ContextCompat.RECEIVER_NOT_EXPORTED)
 
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(8,8,8,8) }
         status = TextView(this).apply { text = "Tab " + tabNo + " • Proxy lock: waiting"; textSize = 13f }
