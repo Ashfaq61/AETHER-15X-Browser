@@ -7,6 +7,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.webkit.*
 import android.widget.*
+import android.app.AlertDialog
 import android.widget.FrameLayout
 import androidx.core.content.ContextCompat
 import androidx.webkit.ProxyConfig
@@ -29,6 +30,8 @@ abstract class BaseTabActivity : Activity() {
     @Volatile private var expectedExitIp: String? = null
     @Volatile private var browsingUnlocked = false
     private var watchdog: ScheduledFuture<*>? = null
+    private var proxyCheckSeconds = 25L
+    private var scrollStepPx = 400
 
     private data class ProxyEndpoint(val host: String, val port: Int, val exitIp: String, val country: String)
 
@@ -64,7 +67,21 @@ abstract class BaseTabActivity : Activity() {
             text = "REFRESH ALL"
             setOnClickListener { sendBroadcast(Intent("com.aether.browser15x.REFRESH_ALL").setPackage(packageName)) }
         }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        controls.addView(Button(this).apply {
+            text = "SETTINGS"
+            setOnClickListener { showSettings() }
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         root.addView(controls)
+        val scrollControls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        scrollControls.addView(Button(this).apply {
+            text = "SCROLL UP"
+            setOnClickListener { browser?.scrollBy(0, -scrollStepPx) }
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        scrollControls.addView(Button(this).apply {
+            text = "SCROLL DOWN"
+            setOnClickListener { browser?.scrollBy(0, scrollStepPx) }
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        root.addView(scrollControls)
         webContainer = FrameLayout(this)
         root.addView(webContainer, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)
@@ -76,8 +93,65 @@ abstract class BaseTabActivity : Activity() {
         }
     }
 
+    private fun showSettings() {
+        val prefs = getSharedPreferences("browser_settings", MODE_PRIVATE)
+        val intervalInput = EditText(this).apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            setText(prefs.getLong("proxy_check_seconds", proxyCheckSeconds).toString())
+            hint = "10–120 seconds"
+        }
+        val scrollInput = EditText(this).apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            setText(prefs.getInt("scroll_step_px", scrollStepPx).toString())
+            hint = "50–2000 pixels"
+        }
+        val tabCount = Spinner(this).apply {
+            adapter = ArrayAdapter(this@BaseTabActivity, android.R.layout.simple_spinner_dropdown_item, (1..15).map { "$it tabs" })
+            setSelection((prefs.getInt("tab_count", 1) - 1).coerceIn(0, 14))
+        }
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(32, 12, 32, 0)
+            addView(TextView(this@BaseTabActivity).apply { text = "Proxy recheck interval (10–120 seconds)" })
+            addView(intervalInput)
+            addView(TextView(this@BaseTabActivity).apply { text = "Manual scroll step (50–2000 pixels)" })
+            addView(scrollInput)
+            addView(TextView(this@BaseTabActivity).apply { text = "Tabs to open from this screen" })
+            addView(tabCount)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("AETHER Browser Settings")
+            .setView(panel)
+            .setPositiveButton("SAVE") { _, _ ->
+                val interval = intervalInput.text.toString().toLongOrNull()
+                val step = scrollInput.text.toString().toIntOrNull()
+                if (interval == null || interval !in 10..120 || step == null || step !in 50..2000) {
+                    Toast.makeText(this, "Enter interval 10–120 and scroll step 50–2000", Toast.LENGTH_LONG).show()
+                } else {
+                    proxyCheckSeconds = interval
+                    scrollStepPx = step
+                    prefs.edit().putLong("proxy_check_seconds", interval)
+                        .putInt("scroll_step_px", step)
+                        .putInt("tab_count", tabCount.selectedItemPosition + 1).apply()
+                    Toast.makeText(this, "Settings saved", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNegativeButton("CANCEL", null)
+            .setNeutralButton("OPEN TABS") { _, _ ->
+                val count = tabCount.selectedItemPosition + 1
+                for (i in 1..count) {
+                    val cls = Class.forName("com.aether.browser15x.TabActivity$i")
+                    startActivity(Intent(this, cls).putExtra("tab_no", i))
+                }
+            }
+            .show()
+    }
+
     private fun findAndSetProxy() {
         browsingUnlocked = false
+        val prefs = getSharedPreferences("browser_settings", MODE_PRIVATE)
+        proxyCheckSeconds = prefs.getLong("proxy_check_seconds", 25L).coerceIn(10L, 120L)
+        scrollStepPx = prefs.getInt("scroll_step_px", 400).coerceIn(50, 2000)
         watchdog?.cancel(true)
         runOnUiThread {
             browser?.stopLoading()
@@ -196,7 +270,7 @@ abstract class BaseTabActivity : Activity() {
             } catch (_: Exception) {
                 runOnUiThread { lockBrowser("Proxy disconnected; browsing paused, no direct fallback") }
             }
-        }, 25, 25, TimeUnit.SECONDS)
+        }, proxyCheckSeconds, proxyCheckSeconds, TimeUnit.SECONDS)
     }
 
     private fun lockBrowser(message: String) {
