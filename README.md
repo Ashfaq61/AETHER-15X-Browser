@@ -1,16 +1,22 @@
 # AETHER 15X Browser
 
-Experimental Android browser prototype with up to 15 tab activities, each declared in a separate Android process. AndroidX WebKit's ProxyController is process-wide, so separate processes are used to isolate each tab's proxy configuration.
+Free Android multi-profile WebView browser prototype with 1–15 isolated tab processes.
 
-## Build
-
-Open in Android Studio with JDK 17 and Android SDK 35, or run `gradle assembleDebug`. GitHub Actions builds a debug APK on every push to `main`; download it from Actions → workflow run → Artifacts.
+## Updated stack
+- AndroidX WebKit 1.18.0 stable.
+- AndroidX Core compatibility helpers.
+- Separate Android process and WebView data directory for each tab.
+- Proxifly's public HTTP/HTTPS proxy lists as candidate sources.
+- Candidate exit IP and country are checked through the candidate proxy before the WebView is unlocked.
+- Periodic proxy route checks; on a detected failure or exit-IP change, the tab is locked and the page is blanked.
+- GitHub Actions uses Android SDK setup action v4.0.4 and builds a debug APK.
 
 ## Important limitations
+- Public proxies are untrusted and unstable. They are not guaranteed residential, private, or safe. Never use them for banking, passwords, email, or sensitive accounts.
+- A proxy check and watchdog are best-effort safeguards, not a device-wide VPN kill switch or a guarantee of anonymity. Use a reputable VPN for device-wide protection.
+- This project does not rotate device fingerprints or automate traffic/engagement on websites.
+- Fifteen separate processes can consume substantial RAM. Test on the target Android phone and LDPlayer.
+- A successful CI build does not replace real-device testing of proxy routing, leaks, disconnects, and tab switching.
 
-- Proxy endpoints come from a public community list and can be offline, slow, reused, or malicious.
-- Country screening checks the proxy endpoint's IP geolocation via ip-api.com; it does not independently prove the final exit IP seen by every destination website.
-- Free geolocation service has rate limits and is subject to its own terms.
-- Public proxies may monitor or alter traffic. Never use them for banking, passwords, email, or sensitive accounts.
-- Proxy override depends on WebViewFeature.PROXY_OVERRIDE being supported by the installed Android System WebView.
-- This is an experimental source scaffold and has not yet been verified on a physical Android device. A successful build alone does not prove proxy routing or isolation works correctly.
+## Build
+Use JDK 17, Android SDK platform 35, build-tools 35.0.0, and run `gradle assembleDebug`.
