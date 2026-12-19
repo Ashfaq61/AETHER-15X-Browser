@@ -97,9 +97,9 @@ abstract class BaseTabActivity : Activity() {
       conn.readTimeout = 2500
       val body = conn.inputStream.bufferedReader().use { it.readText() }
       conn.disconnect()
-      val code = Regex("\"countryCode\"\\s*:\\s*\"([A-Z]{2})\"").find(body)?.groupValues?.get(1)
+      val code = Regex("\\"country_code\\"\\\\s*:\\\\s*\\"([A-Z]{2})\\"").find(body)?.groupValues?.get(1)
       val name = Regex("\"country\"\\s*:\\s*\"([^\"]+)\"").find(body)?.groupValues?.get(1) ?: ""
-      if (body.contains("\"status\":\"success\"") && code in european) {
+      if (body.contains("\\"success\\":true") && code != null && code in european) {
        chosen = candidate
        country = name
        break
