@@ -25,6 +25,7 @@ abstract class BaseTabActivity : Activity() {
  override fun onCreate(savedInstanceState: Bundle?) {
   super.onCreate(savedInstanceState)
   tabNo = intent.getIntExtra("tab_no", 1)
+  registerReceiver(refreshReceiver, IntentFilter("com.aether.browser15x.REFRESH_ALL"), RECEIVER_NOT_EXPORTED)
   val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(8,8,8,8) }
   status = TextView(this).apply { text = "Tab " + tabNo + " • Checking proxy support…"; textSize = 13f }
   root.addView(status)
@@ -54,16 +55,6 @@ abstract class BaseTabActivity : Activity() {
   if (WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) findAndSetProxy()
   else status.text = "Tab " + tabNo + " • Proxy override unsupported on this WebView"
   browser?.loadUrl("https://example.com")
- }
-
- override fun onStart() {
-  super.onStart()
-  registerReceiver(refreshReceiver, IntentFilter("com.aether.browser15x.REFRESH_ALL"), RECEIVER_NOT_EXPORTED)
- }
-
- override fun onStop() {
-  try { unregisterReceiver(refreshReceiver) } catch (_: Exception) {}
-  super.onStop()
  }
 
  private fun findAndSetProxy() {
@@ -126,6 +117,7 @@ abstract class BaseTabActivity : Activity() {
  }
 
  override fun onDestroy() {
+  try { unregisterReceiver(refreshReceiver) } catch (_: Exception) {}
   browser?.destroy()
   worker.shutdownNow()
   super.onDestroy()
