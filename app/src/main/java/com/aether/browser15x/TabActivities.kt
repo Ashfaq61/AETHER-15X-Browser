@@ -3,129 +3,221 @@ package com.aether.browser15x
 import android.app.Activity
 import android.os.Bundle
 import android.content.*
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.*
 import android.widget.*
+import android.widget.FrameLayout
 import androidx.webkit.ProxyConfig
 import androidx.webkit.ProxyController
 import androidx.webkit.WebViewFeature
-import java.net.URL
-import java.net.HttpURLConnection
+import org.json.JSONObject
+import java.net.*
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.ScheduledFuture
 
 abstract class BaseTabActivity : Activity() {
- private var browser: WebView? = null
- private var tabNo = 1
- private lateinit var status: TextView
- private val worker = Executors.newSingleThreadExecutor()
- private val refreshReceiver = object : BroadcastReceiver() {
-  override fun onReceive(context: Context?, intent: Intent?) { findAndSetProxy() }
- }
+    private var browser: WebView? = null
+    private var tabNo = 1
+    private lateinit var status: TextView
+    private lateinit var address: EditText
+    private lateinit var webContainer: FrameLayout
+    private val worker = Executors.newSingleThreadScheduledExecutor()
+    @Volatile private var activeProxy: ProxyEndpoint? = null
+    @Volatile private var expectedExitIp: String? = null
+    @Volatile private var browsingUnlocked = false
+    private var watchdog: ScheduledFuture<*>? = null
 
- override fun onCreate(savedInstanceState: Bundle?) {
-  super.onCreate(savedInstanceState)
-  tabNo = intent.getIntExtra("tab_no", 1)
-  WebView.setDataDirectorySuffix("aether_tab_" + tabNo)
-  registerReceiver(refreshReceiver, IntentFilter("com.aether.browser15x.REFRESH_ALL"), RECEIVER_NOT_EXPORTED)
-  val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(8,8,8,8) }
-  status = TextView(this).apply { text = "Tab " + tabNo + " • Checking proxy support…"; textSize = 13f }
-  root.addView(status)
-  val address = EditText(this).apply { hint = "Enter website address"; setSingleLine(true); setText("https://example.com") }
-  root.addView(address)
-  val controls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-  controls.addView(Button(this).apply { text = "GO"; setOnClickListener {
-   var url = address.text.toString().trim()
-   if (!url.startsWith("http://") && !url.startsWith("https://")) url = "https://" + url
-   browser?.loadUrl(url)
-  } }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-  controls.addView(Button(this).apply { text = "REFRESH ALL IPs"; setOnClickListener {
-   sendBroadcast(Intent("com.aether.browser15x.REFRESH_ALL").setPackage(packageName))
-  } }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-  root.addView(controls)
-  browser = WebView(this).apply {
-   settings.javaScriptEnabled = true
-   settings.domStorageEnabled = true
-   webViewClient = object : WebViewClient() {
-    override fun onPageFinished(view: WebView?, url: String?) {
-     status.text = "Tab " + tabNo + " • " + (url ?: "")
-    }
-   }
-  }
-  root.addView(browser, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-  setContentView(root)
-  if (WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) findAndSetProxy()
-  else status.text = "Tab " + tabNo + " • Proxy override unsupported on this WebView"
-  browser?.loadUrl("https://example.com")
- }
+    private data class ProxyEndpoint(val host: String, val port: Int, val exitIp: String, val country: String)
 
- private fun findAndSetProxy() {
-  if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) return
-  runOnUiThread { status.text = "Tab " + tabNo + " • Finding European proxy…" }
-  worker.execute {
-   try {
-    val sources = listOf(
-     "https://raw.githubusercontent.com/Proxifly/free-proxy-list/main/proxies/protocols/http/data.txt",
-     "https://raw.githubusercontent.com/Proxifly/free-proxy-list/main/proxies/protocols/https/data.txt"
-    )
-    val regex = Regex("^(?:https?://)?([0-9.]+):(\\d+)$")
-    val pool = sources.flatMap { source ->
-     try {
-      URL(source).readText().lineSequence().mapNotNull { line ->
-       val match = regex.matchEntire(line.trim())
-       val ip = match?.groupValues?.get(1)
-       val port = match?.groupValues?.get(2)?.toIntOrNull()
-       if (ip != null && port != null && port in 1..65535) Pair(ip,port) else null
-      }.toList()
-     } catch (_: Exception) { emptyList() }
-    }.distinct().shuffled()
+    private val refreshReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) { findAndSetProxy() }
+    }
 
-    val european = setOf("AT","BE","BG","HR","CY","CZ","DK","EE","FI","FR","DE","GR","HU","IE","IT","LV","LT","LU","MT","NL","PL","PT","RO","SK","SI","ES","SE","IS","NO","CH","GB","AL","AD","BA","BY","FO","GI","XK","LI","MC","MD","ME","MK","RU","SM","RS","TR","UA","VA")
-    var chosen: Pair<String,Int>? = null
-    var country = ""
-    for (candidate in pool.take(70)) {
-     try {
-      val conn = URL("https://ipwho.is/" + candidate.first + "?fields=success,country,country_code").openConnection() as HttpURLConnection
-      conn.connectTimeout = 2500
-      conn.readTimeout = 2500
-      val body = conn.inputStream.bufferedReader().use { it.readText() }
-      conn.disconnect()
-      val code = body.substringAfter("\"country_code\":\"", "").substringBefore("\"")
-      val name = body.substringAfter("\"country\":\"", "").substringBefore("\"")
-      if (body.contains("\"success\":true") && code in european) {
-       chosen = candidate
-       country = name
-       break
-      }
-     } catch (_: Exception) {}
-    }
-    if (chosen == null) {
-     runOnUiThread { status.text = "Tab " + tabNo + " • No European proxy found; tap Refresh All" }
-     return@execute
-    }
-    val endpoint = chosen
-    val region = country
-    val config = ProxyConfig.Builder().addProxyRule(endpoint.first + ":" + endpoint.second).build()
-    ProxyController.getInstance().setProxyOverride(config, mainExecutor) {
-     runOnUiThread {
-      status.text = "Tab " + tabNo + " • Candidate: " + endpoint.first + " • " + region
-      browser?.reload()
-     }
-    }
-   } catch (_: Exception) {
-    runOnUiThread { status.text = "Tab " + tabNo + " • Proxy source unavailable" }
-   }
-  }
- }
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        tabNo = intent.getIntExtra("tab_no", 1)
+        WebView.setDataDirectorySuffix("aether_tab_" + tabNo)
+        registerReceiver(refreshReceiver, IntentFilter("com.aether.browser15x.REFRESH_ALL"), RECEIVER_NOT_EXPORTED)
 
- override fun onDestroy() {
-  try { unregisterReceiver(refreshReceiver) } catch (_: Exception) {}
-  browser?.destroy()
-  worker.shutdownNow()
-  super.onDestroy()
- }
+        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(8,8,8,8) }
+        status = TextView(this).apply { text = "Tab " + tabNo + " • Proxy lock: waiting"; textSize = 13f }
+        root.addView(status)
+        address = EditText(this).apply { hint = "Enter website address"; setSingleLine(true); setText("https://example.com") }
+        root.addView(address)
+        val controls = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        controls.addView(Button(this).apply {
+            text = "GO"
+            setOnClickListener {
+                if (!browsingUnlocked || browser == null) {
+                    status.text = "Tab " + tabNo + " • BLOCKED: proxy not verified"
+                } else {
+                    var url = address.text.toString().trim()
+                    if (!url.startsWith("http://") && !url.startsWith("https://")) url = "https://" + url
+                    browser?.loadUrl(url)
+                }
+            }
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        controls.addView(Button(this).apply {
+            text = "REFRESH ALL"
+            setOnClickListener { sendBroadcast(Intent("com.aether.browser15x.REFRESH_ALL").setPackage(packageName)) }
+        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        root.addView(controls)
+        webContainer = FrameLayout(this)
+        root.addView(webContainer, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        setContentView(root)
+
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
+            status.text = "Tab " + tabNo + " • BLOCKED: proxy override unsupported"
+        } else {
+            findAndSetProxy()
+        }
+    }
+
+    private fun findAndSetProxy() {
+        browsingUnlocked = false
+        watchdog?.cancel(true)
+        runOnUiThread {
+            browser?.stopLoading()
+            browser?.loadUrl("about:blank")
+            browser?.visibility = View.GONE
+            status.text = "Tab " + tabNo + " • Locked; verifying European proxy…"
+        }
+        worker.execute {
+            try {
+                val sources = listOf(
+                    "https://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/proxies/protocols/http/data.txt",
+                    "https://cdn.jsdelivr.net/gh/proxifly/free-proxy-list@main/proxies/protocols/https/data.txt"
+                )
+                val regex = Regex("^(?:https?://)?([0-9.]+):(\\d+)$")
+                val pool = sources.flatMap { source ->
+                    try {
+                        URL(source).openConnection().apply {
+                            connectTimeout = 7000
+                            readTimeout = 7000
+                        }.getInputStream().bufferedReader().useLines { lines ->
+                            lines.mapNotNull { line ->
+                                val match = regex.matchEntire(line.trim())
+                                val host = match?.groupValues?.get(1)
+                                val port = match?.groupValues?.get(2)?.toIntOrNull()
+                                if (host != null && port != null && port in 1..65535) Pair(host, port) else null
+                            }.toList()
+                        }
+                    } catch (_: Exception) { emptyList() }
+                }.distinct().shuffled()
+
+                val european = setOf("AT","BE","BG","HR","CY","CZ","DK","EE","FI","FR","DE","GR","HU","IE","IT","LV","LT","LU","MT","NL","PL","PT","RO","SK","SI","ES","SE","IS","NO","CH","GB","AL","AD","BA","BY","FO","GI","XK","LI","MC","MD","ME","MK","RU","SM","RS","TR","UA","VA")
+                var selected: ProxyEndpoint? = null
+                for ((host, port) in pool.take(120)) {
+                    try {
+                        val proxy = Proxy(Proxy.Type.HTTP, InetSocketAddress(host, port))
+                        val conn = URL("https://ipwho.is/?fields=success,ip,country,country_code")
+                            .openConnection(proxy) as HttpURLConnection
+                        conn.connectTimeout = 3500
+                        conn.readTimeout = 3500
+                        val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+                        conn.disconnect()
+                        val ip = json.optString("ip")
+                        val code = json.optString("country_code")
+                        val country = json.optString("country")
+                        if (json.optBoolean("success") && ip.isNotBlank() && code in european) {
+                            selected = ProxyEndpoint(host, port, ip, country)
+                            break
+                        }
+                    } catch (_: Exception) { }
+                }
+
+                if (selected == null) {
+                    runOnUiThread { lockBrowser("No verified European proxy; browsing remains blocked") }
+                    return@execute
+                }
+
+                val endpoint = selected
+                val config = ProxyConfig.Builder().addProxyRule(endpoint.host + ":" + endpoint.port).build()
+                ProxyController.getInstance().setProxyOverride(config, mainExecutor) {
+                    activeProxy = endpoint
+                    expectedExitIp = endpoint.exitIp
+                    runOnUiThread {
+                        createBrowserIfNeeded()
+                        browsingUnlocked = true
+                        browser?.visibility = View.VISIBLE
+                        status.text = "Tab " + tabNo + " • CONNECTED • " + endpoint.country + " • " + endpoint.exitIp
+                        browser?.loadUrl("https://ipwho.is/")
+                        startProxyWatchdog()
+                    }
+                }
+            } catch (_: Exception) {
+                runOnUiThread { lockBrowser("Proxy check failed; direct browsing is disabled") }
+            }
+        }
+    }
+
+    private fun createBrowserIfNeeded() {
+        if (browser != null) return
+        browser = WebView(this).apply {
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            settings.allowFileAccess = false
+            settings.allowContentAccess = false
+            webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    if (browsingUnlocked) status.text = "Tab " + tabNo + " • " + (activeProxy?.country ?: "") + " • " + (url ?: "")
+                }
+                override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+                    browsingUnlocked = false
+                    lockBrowser("WebView process stopped; reconnect proxy")
+                    return true
+                }
+            }
+        }
+        webContainer.addView(browser, FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+        ))
+    }
+
+    private fun startProxyWatchdog() {
+        watchdog?.cancel(true)
+        watchdog = worker.scheduleAtFixedRate({
+            val endpoint = activeProxy ?: return@scheduleAtFixedRate
+            try {
+                val proxy = Proxy(Proxy.Type.HTTP, InetSocketAddress(endpoint.host, endpoint.port))
+                val conn = URL("https://ipwho.is/?fields=success,ip,country_code").openConnection(proxy) as HttpURLConnection
+                conn.connectTimeout = 4000
+                conn.readTimeout = 4000
+                val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+                conn.disconnect()
+                if (!json.optBoolean("success") ||
+                    json.optString("ip") != expectedExitIp ||
+                    json.optString("country_code") !in setOf("AT","BE","BG","HR","CY","CZ","DK","EE","FI","FR","DE","GR","HU","IE","IT","LV","LT","LU","MT","NL","PL","PT","RO","SK","SI","ES","SE","IS","NO","CH","GB","AL","AD","BA","BY","FO","GI","XK","LI","MC","MD","ME","MK","RU","SM","RS","TR","UA","VA")) {
+                    runOnUiThread { lockBrowser("Proxy route changed; browsing paused") }
+                }
+            } catch (_: Exception) {
+                runOnUiThread { lockBrowser("Proxy disconnected; browsing paused, no direct fallback") }
+            }
+        }, 25, 25, TimeUnit.SECONDS)
+    }
+
+    private fun lockBrowser(message: String) {
+        browsingUnlocked = false
+        browser?.stopLoading()
+        browser?.loadUrl("about:blank")
+        browser?.visibility = View.GONE
+        status.text = "Tab " + tabNo + " • BLOCKED • " + message
+    }
+
+    override fun onDestroy() {
+        try { unregisterReceiver(refreshReceiver) } catch (_: Exception) {}
+        browsingUnlocked = false
+        watchdog?.cancel(true)
+        browser?.stopLoading()
+        browser?.destroy()
+        worker.shutdownNow()
+        super.onDestroy()
+    }
 }
 
-class TabActivity : BaseTabActivity()
+class TabActivity1 : BaseTabActivity()
 class TabActivity2 : BaseTabActivity()
 class TabActivity3 : BaseTabActivity()
 class TabActivity4 : BaseTabActivity()
