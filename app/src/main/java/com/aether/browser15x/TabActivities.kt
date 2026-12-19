@@ -2,6 +2,8 @@ package com.aether.browser15x
 
 import android.app.Activity
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.content.*
 import android.view.View
 import android.view.ViewGroup
@@ -32,6 +34,9 @@ abstract class BaseTabActivity : Activity() {
     private var watchdog: ScheduledFuture<*>? = null
     private var proxyCheckSeconds = 25L
     private var scrollStepPx = 400
+    private val autoHandler = Handler(Looper.getMainLooper())
+    private var autoScrollTask: Runnable? = null
+    private var autoRefreshTask: Runnable? = null
 
     private data class ProxyEndpoint(val host: String, val port: Int, val exitIp: String, val country: String)
 
@@ -105,6 +110,24 @@ abstract class BaseTabActivity : Activity() {
             setText(prefs.getInt("scroll_step_px", scrollStepPx).toString())
             hint = "50–2000 pixels"
         }
+        val autoScrollEnabled = CheckBox(this).apply {
+            text = "Enable automatic scrolling"
+            isChecked = prefs.getBoolean("auto_scroll_enabled", false)
+        }
+        val autoScrollInterval = EditText(this).apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            setText(prefs.getInt("auto_scroll_interval_seconds", 30).toString())
+            hint = "5–3600 seconds"
+        }
+        val autoRefreshEnabled = CheckBox(this).apply {
+            text = "Enable automatic page refresh"
+            isChecked = prefs.getBoolean("auto_refresh_enabled", false)
+        }
+        val autoRefreshInterval = EditText(this).apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            setText(prefs.getInt("auto_refresh_interval_minutes", 5).toString())
+            hint = "1–1440 minutes"
+        }
         val tabCount = Spinner(this).apply {
             adapter = ArrayAdapter(this@BaseTabActivity, android.R.layout.simple_spinner_dropdown_item, (1..15).map { "$it tabs" })
             setSelection((prefs.getInt("tab_count", 1) - 1).coerceIn(0, 14))
@@ -116,6 +139,12 @@ abstract class BaseTabActivity : Activity() {
             addView(intervalInput)
             addView(TextView(this@BaseTabActivity).apply { text = "Manual scroll step (50–2000 pixels)" })
             addView(scrollInput)
+            addView(autoScrollEnabled)
+            addView(TextView(this@BaseTabActivity).apply { text = "Auto-scroll interval (seconds)" })
+            addView(autoScrollInterval)
+            addView(autoRefreshEnabled)
+            addView(TextView(this@BaseTabActivity).apply { text = "Auto-refresh interval (minutes)" })
+            addView(autoRefreshInterval)
             addView(TextView(this@BaseTabActivity).apply { text = "Tabs to open from this screen" })
             addView(tabCount)
         }
@@ -125,14 +154,23 @@ abstract class BaseTabActivity : Activity() {
             .setPositiveButton("SAVE") { _, _ ->
                 val interval = intervalInput.text.toString().toLongOrNull()
                 val step = scrollInput.text.toString().toIntOrNull()
-                if (interval == null || interval !in 10..120 || step == null || step !in 50..2000) {
-                    Toast.makeText(this, "Enter interval 10–120 and scroll step 50–2000", Toast.LENGTH_LONG).show()
+                val scrollEvery = autoScrollInterval.text.toString().toIntOrNull()
+                val refreshEvery = autoRefreshInterval.text.toString().toIntOrNull()
+                if (interval == null || interval !in 10..120 || step == null || step !in 50..2000 ||
+                    scrollEvery == null || scrollEvery !in 5..3600 ||
+                    refreshEvery == null || refreshEvery !in 1..1440) {
+                    Toast.makeText(this, "Check proxy, scroll and refresh intervals", Toast.LENGTH_LONG).show()
                 } else {
                     proxyCheckSeconds = interval
                     scrollStepPx = step
                     prefs.edit().putLong("proxy_check_seconds", interval)
                         .putInt("scroll_step_px", step)
+                        .putBoolean("auto_scroll_enabled", autoScrollEnabled.isChecked)
+                        .putInt("auto_scroll_interval_seconds", scrollEvery)
+                        .putBoolean("auto_refresh_enabled", autoRefreshEnabled.isChecked)
+                        .putInt("auto_refresh_interval_minutes", refreshEvery)
                         .putInt("tab_count", tabCount.selectedItemPosition + 1).apply()
+                    configureAutoActions()
                     Toast.makeText(this, "Settings saved", Toast.LENGTH_SHORT).show()
                 }
             }
@@ -220,6 +258,7 @@ abstract class BaseTabActivity : Activity() {
                         status.text = "Tab " + tabNo + " • CONNECTED • " + endpoint.country + " • " + endpoint.exitIp
                         browser?.loadUrl("https://ipwho.is/")
                         startProxyWatchdog()
+                        configureAutoActions()
                     }
                 }
             } catch (_: Exception) {
@@ -249,6 +288,38 @@ abstract class BaseTabActivity : Activity() {
         webContainer.addView(browser, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
         ))
+    }
+
+    private fun configureAutoActions() {
+        autoScrollTask?.let { autoHandler.removeCallbacks(it) }
+        autoRefreshTask?.let { autoHandler.removeCallbacks(it) }
+        autoScrollTask = null
+        autoRefreshTask = null
+        val prefs = getSharedPreferences("browser_settings", MODE_PRIVATE)
+        if (prefs.getBoolean("auto_scroll_enabled", false)) {
+            val delay = prefs.getInt("auto_scroll_interval_seconds", 30).coerceIn(5, 3600) * 1000L
+            val task = object : Runnable {
+                override fun run() {
+                    if (browsingUnlocked && browser?.visibility == View.VISIBLE) browser?.scrollBy(0, scrollStepPx)
+                    autoHandler.postDelayed(this, delay)
+                }
+            }
+            autoScrollTask = task
+            autoHandler.postDelayed(task, delay)
+        }
+        if (prefs.getBoolean("auto_refresh_enabled", false)) {
+            val delay = prefs.getInt("auto_refresh_interval_minutes", 5).coerceIn(1, 1440) * 60_000L
+            val task = object : Runnable {
+                override fun run() {
+                    val current = browser?.url
+                    if (browsingUnlocked && browser?.visibility == View.VISIBLE &&
+                        !current.isNullOrBlank() && current != "about:blank") browser?.reload()
+                    autoHandler.postDelayed(this, delay)
+                }
+            }
+            autoRefreshTask = task
+            autoHandler.postDelayed(task, delay)
+        }
     }
 
     private fun startProxyWatchdog() {
@@ -285,6 +356,8 @@ abstract class BaseTabActivity : Activity() {
         try { unregisterReceiver(refreshReceiver) } catch (_: Exception) {}
         browsingUnlocked = false
         watchdog?.cancel(true)
+        autoScrollTask?.let { autoHandler.removeCallbacks(it) }
+        autoRefreshTask?.let { autoHandler.removeCallbacks(it) }
         browser?.stopLoading()
         browser?.destroy()
         worker.shutdownNow()
