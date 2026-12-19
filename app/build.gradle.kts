@@ -4,13 +4,13 @@ plugins {
 }
 android {
     namespace = "com.aether.browser15x"
-    compileSdk = 35
+    compileSdk = 36
     defaultConfig {
         applicationId = "com.aether.browser15x"
         minSdk = 28
-        targetSdk = 35
-        versionCode = 2
-        versionName = "1.1"
+        targetSdk = 36
+        versionCode = 3
+        versionName = "1.2"
     }
 }
 dependencies {
