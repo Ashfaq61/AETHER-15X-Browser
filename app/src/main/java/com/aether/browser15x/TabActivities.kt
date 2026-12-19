@@ -25,6 +25,7 @@ abstract class BaseTabActivity : Activity() {
  override fun onCreate(savedInstanceState: Bundle?) {
   super.onCreate(savedInstanceState)
   tabNo = intent.getIntExtra("tab_no", 1)
+  WebView.setDataDirectorySuffix("aether_tab_" + tabNo)
   registerReceiver(refreshReceiver, IntentFilter("com.aether.browser15x.REFRESH_ALL"), RECEIVER_NOT_EXPORTED)
   val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(8,8,8,8) }
   status = TextView(this).apply { text = "Tab " + tabNo + " • Checking proxy support…"; textSize = 13f }
