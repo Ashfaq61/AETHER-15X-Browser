@@ -1,0 +1,21 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+ <uses-permission android:name="android.permission.INTERNET"/>
+ <application android:allowBackup="false" android:label="AETHER 15X Browser" android:theme="@style/AppTheme" android:usesCleartextTraffic="false">
+  <activity android:name=".TabActivity1" android:exported="false" android:process=":tab1" android:configChanges="orientation|screenSize"/>
+  <activity android:name=".TabActivity2" android:exported="false" android:process=":tab2" android:configChanges="orientation|screenSize"/>
+  <activity android:name=".TabActivity3" android:exported="false" android:process=":tab3" android:configChanges="orientation|screenSize"/>
+  <activity android:name=".TabActivity4" android:exported="false" android:process=":tab4" android:configChanges="orientation|screenSize"/>
+  <activity android:name=".TabActivity5" android:exported="false" android:process=":tab5" android:configChanges="orientation|screenSize"/>
+  <activity android:name=".TabActivity6" android:exported="false" android:process=":tab6" android:configChanges="orientation|screenSize"/>
+  <activity android:name=".TabActivity7" android:exported="false" android:process=":tab7" android:configChanges="orientation|screenSize"/>
+  <activity android:name=".TabActivity8" android:exported="false" android:process=":tab8" android:configChanges="orientation|screenSize"/>
+  <activity android:name=".TabActivity9" android:exported="false" android:process=":tab9" android:configChanges="orientation|screenSize"/>
+  <activity android:name=".TabActivity10" android:exported="false" android:process=":tab10" android:configChanges="orientation|screenSize"/>
+  <activity android:name=".TabActivity11" android:exported="false" android:process=":tab11" android:configChanges="orientation|screenSize"/>
+  <activity android:name=".TabActivity12" android:exported="false" android:process=":tab12" android:configChanges="orientation|screenSize"/>
+  <activity android:name=".TabActivity13" android:exported="false" android:process=":tab13" android:configChanges="orientation|screenSize"/>
+  <activity android:name=".TabActivity14" android:exported="false" android:process=":tab14" android:configChanges="orientation|screenSize"/>
+  <activity android:name=".TabActivity15" android:exported="false" android:process=":tab15" android:configChanges="orientation|screenSize"/>
+  <activity android:name=".MainActivity" android:exported="true"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity>
+ </application>
+</manifest>
